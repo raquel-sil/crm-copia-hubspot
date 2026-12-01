@@ -1,0 +1,31 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Só contas @startrh.io com e-mail verificado entram. Vale para todas as coleções.
+    function acessoEquipe() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.matches('.*@startrh\\.io');
+    }
+    function master() {
+      return acessoEquipe() && request.auth.token.master == true;
+    }
+
+    // Dados comerciais: toda a equipe lê e grava (regra definida para o CRM).
+    match /empresas/{id}   { allow read, write: if acessoEquipe(); }
+    match /contatos/{id}   { allow read, write: if acessoEquipe(); }
+    match /leads/{id}      { allow read, write: if acessoEquipe(); }
+    match /negocios/{id}   { allow read, write: if acessoEquipe(); }
+    match /tarefas/{id}    { allow read, write: if acessoEquipe(); }
+    match /clientes/{id}   { allow read, write: if acessoEquipe(); }
+    match /interacoes/{id} { allow read, write: if acessoEquipe(); }
+
+    // Configurações da cadência e dos modelos: só a conta master altera.
+    match /cadencias/{id}  { allow read: if acessoEquipe(); allow write: if master(); }
+    match /modelos/{id}    { allow read: if acessoEquipe(); allow write: if master(); }
+
+    // E-mails automáticos são criados pelo servidor (Cloud Functions), não pelo navegador.
+    match /emails/{id}     { allow read: if acessoEquipe(); allow write: if false; }
+  }
+}
