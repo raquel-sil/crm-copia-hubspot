@@ -1,0 +1,20 @@
+:root { --fundo:#EFEBE2; --superficie:#FAF7F1; --navy:#1A1830; --amarelo:#FDB731; --texto-suave:#55546A; --borda:#E2DDD2; --sombra:0 10px 30px rgba(26,24,48,.08); }
+* { box-sizing: border-box; }
+body { margin:0; font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--fundo); color:var(--navy); font-size:14px; }
+header { background:var(--navy); color:#fff; margin:16px 16px 0; padding:12px 24px; border-radius:999px; display:flex; justify-content:space-between; align-items:center; box-shadow:var(--sombra); }
+header img { height:30px; }
+nav { margin:16px 16px 0; display:flex; flex-wrap:wrap; gap:6px; }
+nav button, .sec { border:1px solid var(--borda); background:var(--superficie); color:var(--navy); padding:8px 16px; border-radius:999px; cursor:pointer; font-family:inherit; font-weight:500; }
+nav button.ativo { background:var(--navy); color:#fff; border-color:var(--navy); }
+main { padding:24px 16px 48px; max-width:1100px; margin:0 auto; }
+h2 { font-size:28px; font-weight:700; letter-spacing:-.02em; margin:8px 0 16px; }
+.card { background:var(--superficie); border:1px solid var(--borda); border-radius:18px; padding:20px; margin-bottom:16px; box-shadow:var(--sombra); }
+.form { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:10px; align-items:center; margin-bottom:10px; }
+input, select { padding:9px 14px; min-height:40px; border:1px solid var(--borda); border-radius:999px; font:inherit; background:#fff; color:var(--navy); width:100%; }
+input:focus, select:focus { outline:2px solid var(--amarelo); }
+button.pri { background:var(--amarelo); color:var(--navy); border:none; padding:9px 18px; border-radius:999px; font-weight:600; cursor:pointer; box-shadow:0 4px 0 #E09A1F; justify-self:start; }
+table { width:100%; border-collapse:collapse; }
+th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--borda); }
+th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--texto-suave); }
+.tag { display:inline-block; font-size:11px; font-weight:600; padding:3px 10px; border-radius:999px; background:#E9E5F0; margin-right:4px; }
+.erro { color:#B3261E; font-weight:500; }
