@@ -4,6 +4,7 @@ import { ouvir, criar, atualizar } from "./db.js";
 import {
   ESTAGIOS_LEAD, TIPOS_LEAD, ORIGENS_LEAD, ETIQUETAS_LEAD, validarLead, nomePadrao,
   COLUNAS_TAREFA, colunaDaTarefa, vencimentoDaColuna, validarTarefa,
+  TOTAL_ETAPAS, RESULTADOS_LIGACAO, tarefasDaCadencia,
 } from "./regras.js";
 
 const app = document.getElementById("app");
@@ -13,6 +14,13 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const hoje = () => new Date().toLocaleDateString("sv-SE");
 const formatarData = (iso) => (iso ? iso.split("-").reverse().join("/") : "—");
 const ABAS = { leads: "Leads", empresas: "Empresas", contatos: "Contatos", tarefas: "Tarefas" };
+
+// Encerramentos de lead (mesmos estados do protótipo)
+const ACOES_LEAD = {
+  respondeu: { status: "respondeu", estagio: "Conectado", motivo: "resposta humana", rotulo: "Respondeu" },
+  reuniao: { status: "reuniao", estagio: "Reunião Agendada", motivo: "reunião agendada", rotulo: "Reunião agendada" },
+  negativa: { status: "desqualificado", estagio: "Desqualificado", motivo: "resposta negativa", rotulo: "Sem interesse" },
+};
 
 function desenhar() {
   if (!estado.sessao) return telaLogin();
@@ -75,7 +83,11 @@ function telaLeads() {
     return `<div style="min-width:0"><h4 class="tag" style="background:transparent">${est} (${lista.length})</h4>
       ${lista.map((l) => `<div class="card" style="padding:12px;margin-bottom:10px">
         <strong>${esc(l.nome)}</strong><br>${esc(l.empresaNome)}${l.contatoNome ? " · " + esc(l.contatoNome) : ""}<br>
-        ${esc(l.dono)} · ${esc(l.tipo)}${l.origem ? " · " + esc(l.origem) : ""}</div>`).join("")}</div>`;
+        ${esc(l.dono)} · ${esc(l.tipo)}${l.origem ? " · " + esc(l.origem) : ""}
+        ${l.status === "ativo" ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+          ${Object.entries(ACOES_LEAD).map(([k, a]) => `<button class="sec" style="padding:4px 10px;font-size:12px" data-lead="${esc(l.id)}" data-lead-acao="${k}">${a.rotulo}</button>`).join("")}
+        </div>` : `<p class="tag" style="margin-top:8px">${esc(l.motivoSaida || l.status)}</p>`}
+      </div>`).join("")}</div>`;
   }).join("");
   return `<h2>Leads</h2>
     <div class="card"><h3>Novo lead</h3><div class="form">
@@ -88,7 +100,7 @@ function telaLeads() {
       <select id="lEtiqueta">${opts(ETIQUETAS_LEAD, "Sem etiqueta")}</select>
       <button class="pri" id="criarLead">Criar lead</button>
     </div><p class="erro" id="erroForm">${esc(estado.erro)}</p>
-    <p class="tag">Criado no estágio Novo. A cadência de 8 etapas será ligada na próxima fase.</p></div>
+    <p class="tag">Ao criar, o lead entra em Novo e a cadência de ${TOTAL_ETAPAS} etapas (19 dias) gera as tarefas automaticamente.</p></div>
     <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;overflow-x:auto">${colunas}</div>`;
 }
 
@@ -96,17 +108,20 @@ function telaLeads() {
 function cardTarefa(t) {
   const atrasada = colunaDaTarefa(t, hoje()) === "Atrasadas";
   const situacao = t.concluida
-    ? `Concluída em ${formatarData(t.concluidaEm)}`
+    ? `Concluída em ${formatarData(t.concluidaEm)}${t.resultado ? " · " + esc(t.resultado) : ""}`
     : `<span style="color:${atrasada ? "#B3261E" : "inherit"};font-weight:${atrasada ? 600 : 400}">${formatarData(t.vencimento)}${atrasada ? " · atrasada" : ""}</span>`;
+  const ligacao = t.tipo === "ligacao";
   const acoes = t.concluida ? "" : `
+    ${ligacao ? `<select id="res-${esc(t.id)}" style="margin-top:8px"><option value="">Resultado da ligação...</option>${RESULTADOS_LIGACAO.map((r) => `<option>${r}</option>`).join("")}</select>` : ""}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
       <button class="pri" data-concluir="${esc(t.id)}">Concluir</button>
       <input type="date" id="rea-${esc(t.id)}" value="${esc(t.vencimento)}" style="width:auto">
       <button class="sec" data-reagendar="${esc(t.id)}">Reagendar</button>
     </div>`;
   return `<div class="card" draggable="true" data-tarefa="${esc(t.id)}" style="padding:12px;margin-bottom:10px;cursor:grab">
-    <strong>${esc(t.titulo)}</strong><br>
-    <span class="tag">${esc(t.empresaNome || "")}</span><span class="tag">${esc(t.dono)}</span><br>
+    <strong>${t.etapa ? t.etapa + ". " : ""}${esc(t.titulo)}</strong><br>
+    <span class="tag">${esc(t.leadNome || "")}</span><span class="tag">${esc(t.empresaNome || "")}</span>
+    ${t.canal ? `<span class="tag">${esc(t.canal)}</span>` : ""}<span class="tag">${esc(t.dono)}</span><br>
     ${situacao}${acoes}</div>`;
 }
 
@@ -116,7 +131,7 @@ function telaTarefas() {
   const donoOpts = `<option value="">Responsável...</option>` + USUARIOS.map((u) => `<option>${u}</option>`).join("");
   const filtroOpts = `<option value="">Todos os responsáveis</option>` + USUARIOS.map((u) => `<option ${u === estado.filtroDono ? "selected" : ""}>${u}</option>`).join("");
   const hojeIso = hoje();
-  const lista = estado.tarefas.filter((t) => !estado.filtroDono || t.dono === estado.filtroDono);
+  const lista = estado.tarefas.filter((t) => !t.cancelada && (!estado.filtroDono || t.dono === estado.filtroDono));
   const colunas = COLUNAS_TAREFA.map((c) => {
     const itens = lista.filter((t) => colunaDaTarefa(t, hojeIso) === c);
     itens.sort(c === "Concluídas"
@@ -137,7 +152,7 @@ function telaTarefas() {
       <button class="pri" id="criarTarefa">Criar tarefa</button>
     </div><p class="erro" id="erroTarefa">${esc(estado.erroTarefa)}</p></div>
     <div class="form" style="grid-template-columns:260px"><select id="tFiltro">${filtroOpts}</select></div>
-    <p class="tag">Arraste um cartão para mudar o prazo. Arraste até Concluídas para concluir.</p>
+    <p class="tag">Arraste um cartão para mudar o prazo. Arraste até Concluídas para concluir (ligações: use o botão Concluir, com o resultado).</p>
     <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;overflow-x:auto">${colunas}</div>`;
 }
 
@@ -151,22 +166,40 @@ async function executarTarefa(fn) {
   try { await fn(); estado.erroTarefa = ""; } catch (e) { mostrarErroTarefa(e.message); }
 }
 
-async function concluirTarefa(id) {
-  await atualizar("tarefas", id, { concluida: true, concluidaEm: hoje() });
+// Encerra o lead e cancela as tarefas pendentes dele.
+async function encerrarLead(lead, status, estagio, motivo) {
+  await atualizar("leads", lead.id, { status, estagio, motivoSaida: motivo });
+  const pendentes = estado.tarefas.filter((t) => t.leadId === lead.id && !t.concluida && !t.cancelada);
+  for (const t of pendentes) await atualizar("tarefas", t.id, { cancelada: true });
+}
+
+async function concluirTarefa(id, resultado) {
+  const t = estado.tarefas.find((x) => x.id === id);
+  if (!t || t.concluida || t.cancelada) throw new Error("Tarefa indisponível.");
+  if (t.tipo === "ligacao" && !resultado) throw new Error("Escolha o resultado da ligação.");
+  await atualizar("tarefas", id, { concluida: true, concluidaEm: hoje(), resultado: resultado || null });
+  // Break-up concluído sem resposta humana: o lead vai para Desqualificado
+  const lead = estado.leads.find((l) => l.id === t.leadId);
+  if (lead && t.etapa === TOTAL_ETAPAS && !t.reabordagem && lead.status === "ativo") {
+    await encerrarLead(lead, "desqualificado", "Desqualificado", "fim da cadência sem resposta humana");
+  }
 }
 
 async function reagendarTarefa(id) {
   const data = document.getElementById(`rea-${id}`).value;
-  if (!data) return mostrarErroTarefa("Escolha a nova data.");
+  if (!data) throw new Error("Escolha a nova data.");
   await atualizar("tarefas", id, { vencimento: data });
 }
 
 async function moverTarefa(id, coluna) {
   const t = estado.tarefas.find((x) => x.id === id);
-  if (!t || t.concluida) return mostrarErroTarefa("Tarefa concluída não pode ser movida.");
+  if (!t || t.concluida) throw new Error("Tarefa concluída não pode ser movida.");
   if (colunaDaTarefa(t, hoje()) === coluna) return;
-  if (coluna === "Atrasadas") return mostrarErroTarefa("Uma tarefa só fica atrasada quando passa do prazo.");
-  if (coluna === "Concluídas") return concluirTarefa(id);
+  if (coluna === "Atrasadas") throw new Error("Uma tarefa só fica atrasada quando passa do prazo.");
+  if (coluna === "Concluídas") {
+    if (t.tipo === "ligacao") throw new Error("Para concluir uma ligação, escolha o resultado no cartão e clique em Concluir.");
+    return concluirTarefa(id);
+  }
   const destino = vencimentoDaColuna(coluna, hoje());
   if (destino) await atualizar("tarefas", id, { vencimento: destino });
 }
@@ -181,10 +214,12 @@ function ligarTarefas() {
       vencimento: document.getElementById("tVenc").value,
     };
     const erro = validarTarefa(tarefa, estado.leads.filter((l) => l.status === "ativo"));
-    if (erro) return mostrarErroTarefa(erro);
+    if (erro) throw new Error(erro);
     const lead = estado.leads.find((l) => l.id === tarefa.leadId);
     await criar("tarefas", {
-      ...tarefa, leadNome: lead.nome, empresaNome: lead.empresaNome, concluida: false, concluidaEm: null,
+      ...tarefa, leadNome: lead.nome, empresaNome: lead.empresaNome,
+      tipo: "tarefa", canal: "", etapa: null, dia: null, tolerancia: null,
+      concluida: false, concluidaEm: null, cancelada: false, resultado: null, reabordagem: false,
     });
     document.getElementById("tTitulo").value = "";
   }));
@@ -192,7 +227,10 @@ function ligarTarefas() {
   const filtro = document.getElementById("tFiltro");
   if (filtro) filtro.onchange = () => { estado.filtroDono = filtro.value; desenhar(); };
 
-  document.querySelectorAll("[data-concluir]").forEach((b) => b.onclick = () => executarTarefa(() => concluirTarefa(b.dataset.concluir)));
+  document.querySelectorAll("[data-concluir]").forEach((b) => b.onclick = () => {
+    const sel = document.getElementById(`res-${b.dataset.concluir}`);
+    executarTarefa(() => concluirTarefa(b.dataset.concluir, sel ? sel.value : null));
+  });
   document.querySelectorAll("[data-reagendar]").forEach((b) => b.onclick = () => executarTarefa(() => reagendarTarefa(b.dataset.reagendar)));
 
   document.querySelectorAll("[data-tarefa]").forEach((card) => {
@@ -247,14 +285,25 @@ function ligarFormularios() {
     if (erro) return mostrarErro(erro);
     const empresa = estado.empresas.find((e) => e.id === lead.empresaId);
     const contato = estado.contatos.find((c) => c.id === lead.contatoId);
-    await criar("leads", {
+    const dados = {
       nome: lead.nome || nomePadrao(empresa.nome, hoje()),
       empresaId: lead.empresaId, empresaNome: empresa.nome,
       contatoId: lead.contatoId, contatoNome: contato ? contato.nome : "",
       dono: lead.dono, tipo: lead.tipo, origem: lead.origem, etiqueta: lead.etiqueta,
       estagio: "Novo", status: "ativo", inscricao: hoje(),
-    });
+    };
+    const ref = await criar("leads", dados);
+    // Cadência de 8 etapas: cria as tarefas já com prazo a partir de hoje
+    for (const t of tarefasDaCadencia({ id: ref.id, ...dados }, hoje())) await criar("tarefas", t);
     estado.erro = "";
+  });
+
+  document.querySelectorAll("[data-lead-acao]").forEach((b) => b.onclick = async () => {
+    const lead = estado.leads.find((l) => l.id === b.dataset.lead);
+    const acao = ACOES_LEAD[b.dataset.leadAcao];
+    if (!lead || !acao) return;
+    if (!confirm(`Marcar "${lead.nome}" como "${acao.rotulo}"? As tarefas pendentes deste lead serão canceladas.`)) return;
+    await encerrarLead(lead, acao.status, acao.estagio, acao.motivo);
   });
 
   ligarTarefas();
