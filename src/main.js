@@ -1,22 +1,28 @@
 import "./styles.css";
 import { observarSessao, entrarComGoogle, sair } from "./auth.js";
-import { ouvir, criar } from "./db.js";
-import { ESTAGIOS_LEAD, TIPOS_LEAD, ORIGENS_LEAD, ETIQUETAS_LEAD, validarLead, nomePadrao } from "./regras.js";
+import { ouvir, criar, atualizar } from "./db.js";
+import {
+  ESTAGIOS_LEAD, TIPOS_LEAD, ORIGENS_LEAD, ETIQUETAS_LEAD, validarLead, nomePadrao,
+  COLUNAS_TAREFA, colunaDaTarefa, vencimentoDaColuna, validarTarefa,
+} from "./regras.js";
 
 const app = document.getElementById("app");
 const USUARIOS = ["Antony", "Joel", "Felipe"];
-const estado = { sessao: null, empresas: [], contatos: [], leads: [], aba: "leads", erro: "" };
+const estado = { sessao: null, empresas: [], contatos: [], leads: [], tarefas: [], filtroDono: "", aba: "leads", erro: "", erroTarefa: "" };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const hoje = () => new Date().toLocaleDateString("sv-SE");
+const formatarData = (iso) => (iso ? iso.split("-").reverse().join("/") : "—");
+const ABAS = { leads: "Leads", empresas: "Empresas", contatos: "Contatos", tarefas: "Tarefas" };
 
 function desenhar() {
   if (!estado.sessao) return telaLogin();
+  const conteudo = { leads: telaLeads, empresas: telaEmpresas, contatos: telaContatos, tarefas: telaTarefas }[estado.aba]();
   app.innerHTML = `
     <header><img src="/logo-startrh.png" alt="StartRH">
       <span>${esc(estado.sessao.email)} ${estado.sessao.master ? "· master" : ""} &nbsp;<button class="sec" id="sair">Sair</button></span></header>
-    <nav>${["leads", "empresas", "contatos"].map((a) =>
-      `<button class="${estado.aba === a ? "ativo" : ""}" data-aba="${a}">${{ leads: "Leads", empresas: "Empresas", contatos: "Contatos" }[a]}</button>`).join("")}</nav>
-    <main>${estado.aba === "leads" ? telaLeads() : estado.aba === "empresas" ? telaEmpresas() : telaContatos()}</main>`;
+    <nav>${Object.keys(ABAS).map((a) =>
+      `<button class="${estado.aba === a ? "ativo" : ""}" data-aba="${a}">${ABAS[a]}</button>`).join("")}</nav>
+    <main>${conteudo}</main>`;
   app.querySelectorAll("[data-aba]").forEach((b) => b.onclick = () => { estado.aba = b.dataset.aba; estado.erro = ""; desenhar(); });
   document.getElementById("sair").onclick = () => sair();
   ligarFormularios();
@@ -86,6 +92,122 @@ function telaLeads() {
     <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;overflow-x:auto">${colunas}</div>`;
 }
 
+// ---------- Tarefas ----------
+function cardTarefa(t) {
+  const atrasada = colunaDaTarefa(t, hoje()) === "Atrasadas";
+  const situacao = t.concluida
+    ? `Concluída em ${formatarData(t.concluidaEm)}`
+    : `<span style="color:${atrasada ? "#B3261E" : "inherit"};font-weight:${atrasada ? 600 : 400}">${formatarData(t.vencimento)}${atrasada ? " · atrasada" : ""}</span>`;
+  const acoes = t.concluida ? "" : `
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+      <button class="pri" data-concluir="${esc(t.id)}">Concluir</button>
+      <input type="date" id="rea-${esc(t.id)}" value="${esc(t.vencimento)}" style="width:auto">
+      <button class="sec" data-reagendar="${esc(t.id)}">Reagendar</button>
+    </div>`;
+  return `<div class="card" draggable="true" data-tarefa="${esc(t.id)}" style="padding:12px;margin-bottom:10px;cursor:grab">
+    <strong>${esc(t.titulo)}</strong><br>
+    <span class="tag">${esc(t.empresaNome || "")}</span><span class="tag">${esc(t.dono)}</span><br>
+    ${situacao}${acoes}</div>`;
+}
+
+function telaTarefas() {
+  const ativos = estado.leads.filter((l) => l.status === "ativo");
+  const leadOpts = `<option value="">Selecione o lead...</option>` + ativos.map((l) => `<option value="${esc(l.id)}">${esc(l.empresaNome)} · ${esc(l.nome)}</option>`).join("");
+  const donoOpts = `<option value="">Responsável...</option>` + USUARIOS.map((u) => `<option>${u}</option>`).join("");
+  const filtroOpts = `<option value="">Todos os responsáveis</option>` + USUARIOS.map((u) => `<option ${u === estado.filtroDono ? "selected" : ""}>${u}</option>`).join("");
+  const hojeIso = hoje();
+  const lista = estado.tarefas.filter((t) => !estado.filtroDono || t.dono === estado.filtroDono);
+  const colunas = COLUNAS_TAREFA.map((c) => {
+    const itens = lista.filter((t) => colunaDaTarefa(t, hojeIso) === c);
+    itens.sort(c === "Concluídas"
+      ? (a, b) => (b.concluidaEm || "").localeCompare(a.concluidaEm || "")
+      : (a, b) => a.vencimento.localeCompare(b.vencimento));
+    const visiveis = c === "Concluídas" ? itens.slice(0, 30) : itens;
+    return `<div class="coluna-tarefa" data-coluna="${c}" style="min-width:0">
+      <h4 class="tag" style="background:transparent">${c} (${itens.length})</h4>
+      ${visiveis.map(cardTarefa).join("") || `<p class="tag" style="background:transparent">Nenhuma</p>`}
+    </div>`;
+  }).join("");
+  return `<h2>Tarefas</h2>
+    <div class="card"><h3>Nova tarefa</h3><div class="form">
+      <input id="tTitulo" placeholder="O que fazer">
+      <select id="tLead">${leadOpts}</select>
+      <select id="tDono">${donoOpts}</select>
+      <input id="tVenc" type="date" value="${hojeIso}">
+      <button class="pri" id="criarTarefa">Criar tarefa</button>
+    </div><p class="erro" id="erroTarefa">${esc(estado.erroTarefa)}</p></div>
+    <div class="form" style="grid-template-columns:260px"><select id="tFiltro">${filtroOpts}</select></div>
+    <p class="tag">Arraste um cartão para mudar o prazo. Arraste até Concluídas para concluir.</p>
+    <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;overflow-x:auto">${colunas}</div>`;
+}
+
+function mostrarErroTarefa(msg) {
+  estado.erroTarefa = msg;
+  const p = document.getElementById("erroTarefa");
+  if (p) p.textContent = msg;
+}
+
+async function executarTarefa(fn) {
+  try { await fn(); estado.erroTarefa = ""; } catch (e) { mostrarErroTarefa(e.message); }
+}
+
+async function concluirTarefa(id) {
+  await atualizar("tarefas", id, { concluida: true, concluidaEm: hoje() });
+}
+
+async function reagendarTarefa(id) {
+  const data = document.getElementById(`rea-${id}`).value;
+  if (!data) return mostrarErroTarefa("Escolha a nova data.");
+  await atualizar("tarefas", id, { vencimento: data });
+}
+
+async function moverTarefa(id, coluna) {
+  const t = estado.tarefas.find((x) => x.id === id);
+  if (!t || t.concluida) return mostrarErroTarefa("Tarefa concluída não pode ser movida.");
+  if (colunaDaTarefa(t, hoje()) === coluna) return;
+  if (coluna === "Atrasadas") return mostrarErroTarefa("Uma tarefa só fica atrasada quando passa do prazo.");
+  if (coluna === "Concluídas") return concluirTarefa(id);
+  const destino = vencimentoDaColuna(coluna, hoje());
+  if (destino) await atualizar("tarefas", id, { vencimento: destino });
+}
+
+function ligarTarefas() {
+  const btn = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  btn("criarTarefa", () => executarTarefa(async () => {
+    const tarefa = {
+      titulo: document.getElementById("tTitulo").value.trim(),
+      leadId: document.getElementById("tLead").value,
+      dono: document.getElementById("tDono").value,
+      vencimento: document.getElementById("tVenc").value,
+    };
+    const erro = validarTarefa(tarefa, estado.leads.filter((l) => l.status === "ativo"));
+    if (erro) return mostrarErroTarefa(erro);
+    const lead = estado.leads.find((l) => l.id === tarefa.leadId);
+    await criar("tarefas", {
+      ...tarefa, leadNome: lead.nome, empresaNome: lead.empresaNome, concluida: false, concluidaEm: null,
+    });
+    document.getElementById("tTitulo").value = "";
+  }));
+
+  const filtro = document.getElementById("tFiltro");
+  if (filtro) filtro.onchange = () => { estado.filtroDono = filtro.value; desenhar(); };
+
+  document.querySelectorAll("[data-concluir]").forEach((b) => b.onclick = () => executarTarefa(() => concluirTarefa(b.dataset.concluir)));
+  document.querySelectorAll("[data-reagendar]").forEach((b) => b.onclick = () => executarTarefa(() => reagendarTarefa(b.dataset.reagendar)));
+
+  document.querySelectorAll("[data-tarefa]").forEach((card) => {
+    card.ondragstart = (e) => e.dataTransfer.setData("text/plain", card.dataset.tarefa);
+  });
+  document.querySelectorAll("[data-coluna]").forEach((col) => {
+    col.ondragover = (e) => e.preventDefault();
+    col.ondrop = (e) => {
+      e.preventDefault();
+      const id = e.dataTransfer.getData("text/plain");
+      if (id) executarTarefa(() => moverTarefa(id, col.dataset.coluna));
+    };
+  });
+}
+
 function ligarFormularios() {
   const btn = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   const mostrarErro = (msg) => { estado.erro = msg; const p = document.getElementById("erroForm"); if (p) p.textContent = msg; };
@@ -95,7 +217,7 @@ function ligarFormularios() {
     if (!nome) return mostrarErro("Informe o nome da empresa.");
     if (estado.empresas.some((e) => e.nome.toLowerCase() === nome.toLowerCase())) return mostrarErro("Já existe uma empresa com este nome.");
     await criar("empresas", { nome, dominio: document.getElementById("eDominio").value.trim().toLowerCase() });
-    estado.erro = ""; 
+    estado.erro = "";
   });
 
   btn("criarContato", async () => {
@@ -134,6 +256,8 @@ function ligarFormularios() {
     });
     estado.erro = "";
   });
+
+  ligarTarefas();
 }
 
 // Carrega dados do Firestore depois do login. Começa vazio.
@@ -144,6 +268,7 @@ function iniciarDados() {
     ouvir("empresas", (l) => { estado.empresas = l; desenhar(); }, "nome"),
     ouvir("contatos", (l) => { estado.contatos = l; desenhar(); }, "nome"),
     ouvir("leads", (l) => { estado.leads = l; desenhar(); }),
+    ouvir("tarefas", (l) => { estado.tarefas = l; desenhar(); }, "vencimento"),
   ];
 }
 
