@@ -27,3 +27,35 @@ export function validarLead(lead, empresas, contatos, leadsAtivos) {
 export function nomePadrao(empresaNome, hojeIso) {
   return `${empresaNome.trim()} ${hojeIso.slice(0, 7)}`;
 }
+
+// ---------- Tarefas ----------
+export const COLUNAS_TAREFA = ["Atrasadas", "Hoje", "Próximos 7 dias", "Depois", "Concluídas"];
+
+// Soma dias a uma data yyyy-mm-dd, sem depender do fuso do navegador.
+export function addDias(iso, n) {
+  const d = new Date(iso + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// Em qual coluna a tarefa aparece, com base no vencimento e na data de hoje.
+export function colunaDaTarefa(t, hoje) {
+  if (t.concluida) return "Concluídas";
+  if (t.vencimento < hoje) return "Atrasadas";
+  if (t.vencimento === hoje) return "Hoje";
+  if (t.vencimento <= addDias(hoje, 7)) return "Próximos 7 dias";
+  return "Depois";
+}
+
+// Novo vencimento quando o cartão é solto numa coluna. Atrasadas e Concluídas não têm data aqui.
+export function vencimentoDaColuna(coluna, hoje) {
+  return { "Hoje": hoje, "Próximos 7 dias": addDias(hoje, 3), "Depois": addDias(hoje, 15) }[coluna] || null;
+}
+
+export function validarTarefa(tarefa, leadsAtivos) {
+  if (!String(tarefa.titulo || "").trim()) return "Descreva a tarefa.";
+  if (!leadsAtivos.some((l) => l.id === tarefa.leadId)) return "Selecione um lead ativo.";
+  if (!tarefa.vencimento) return "Informe o vencimento.";
+  if (!tarefa.dono) return "Escolha o responsável.";
+  return null;
+}
